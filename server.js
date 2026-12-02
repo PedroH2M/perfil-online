@@ -188,9 +188,11 @@ function finishRoundWithWinner(room, winnerPlayer) {
   const mediatorPoints = opened;
 
   winnerPlayer.score += winnerPoints;
+  winnerPlayer.position = Math.min(40, (winnerPlayer.position || 0) + winnerPoints);
   const mediator = room.players.find(p => p.id === room.mediatorId);
   if (mediator && mediator.id !== winnerPlayer.id) {
     mediator.score += mediatorPoints;
+    mediator.position = Math.min(40, (mediator.position || 0) + mediatorPoints);
   }
 
   room.roundStatus = 'revealed';
@@ -329,6 +331,7 @@ const server = http.createServer(async (req, res) => {
           id: playerId,
           name: playerName,
           score: 0,
+          position: 0,
           color: PLAYER_COLORS[0],
           connected: true
         }],
@@ -373,6 +376,7 @@ const server = http.createServer(async (req, res) => {
           id: playerId,
           name: playerName,
           score: 0,
+          position: 0,
           color: PLAYER_COLORS[room.players.length % PLAYER_COLORS.length],
           connected: true
         };
@@ -568,9 +572,16 @@ const server = http.createServer(async (req, res) => {
       } else if (type === 'update_settings') {
         if (!isHost && !isMediator) return sendJson(res, 403, { error: 'Sem permissão.' });
         room.settings = { ...room.settings, ...payload };
+      } else if (type === 'move_piece') {
+        const targetId = payload.targetPlayerId || playerId;
+        const target = room.players.find(p => p.id === targetId);
+        if (target && (targetId === playerId || isMediator || isHost)) {
+          const nextPos = Math.max(0, Math.min(40, Number(payload.position) || 0));
+          target.position = nextPos;
+        }
       } else if (type === 'reset_scores') {
         if (!isHost) return sendJson(res, 403, { error: 'Apenas o anfitrião pode zerar placar.' });
-        room.players.forEach(p => { p.score = 0; });
+        room.players.forEach(p => { p.score = 0; p.position = 0; });
         room.history = [];
         room.roundNumber = 0;
         room.deckOrder = shuffleArray(room.deckCards.map(c => c.id));

@@ -8,6 +8,7 @@
   const STORAGE_SOUND_KEY = 'perfil_online_sound_v1';
 
   const CATEGORIES = ['Pessoa', 'Lugar', 'Coisa', 'Ano', 'Digital'];
+  const PAWN_COLORS = ['#ff4b33', '#2563eb', '#16a34a', '#d97706', '#8b5cf6', '#ec4899', '#0d9488', '#ea580c'];
 
   const CATEGORY_SAY = {
     Pessoa: 'Diga: Eu sou uma <strong>PESSOA</strong>',
@@ -94,15 +95,17 @@
       revealedClues: [],
       answerVisible: false,
       animateRise: false,
+      selectedPawnId: 'qp1',
       players: loadLocal(STORAGE_QP_PLAYERS, [
-        { id: 'qp1', name: 'Jogador 1', score: 0 },
-        { id: 'qp2', name: 'Jogador 2', score: 0 }
+        { id: 'qp1', name: 'Jogador 1', score: 0, position: 0, color: '#ff4b33' },
+        { id: 'qp2', name: 'Jogador 2', score: 0, position: 0, color: '#2563eb' }
       ])
     },
 
     room: {
       code: null,
       playerId: null,
+      selectedPawnId: null,
       data: null,
       eventSource: null,
       mediatorBlurAnswer: false,
@@ -623,6 +626,7 @@
     const remaining = state.qp.remainingIds.length;
     $('qp-deck-counter').textContent = `${remaining}/${totalCards}`;
 
+    renderQpBoard();
     renderQpPlayers();
 
     const container = $('qp-card-container');
@@ -783,6 +787,112 @@
     });
   }
 
+  function renderGameBoard(containerId, { players, selectedId, canSelectAny, onSelectPawn, onMoveTo }) {
+    const el = $(containerId);
+    if (!el) return;
+    const list = (players || []).map((p, idx) => ({
+      ...p,
+      position: Math.max(0, Math.min(40, Number(p.position) || 0)),
+      color: p.color || PAWN_COLORS[idx % PAWN_COLORS.length]
+    }));
+
+    const activePawn = list.find(p => p.id === selectedId) || list[0];
+    if (!activePawn) {
+      el.innerHTML = '';
+      return;
+    }
+
+    const pawnChipsHtml = list.map(p => {
+      const isSel = p.id === activePawn.id;
+      const disabledAttr = (!canSelectAny && !isSel) ? 'disabled style="opacity:0.6;cursor:default;"' : '';
+      return `
+        <button class="pawn-select-chip ${isSel ? 'active' : ''}" data-select-pawn="${escapeHtml(p.id)}" type="button" ${disabledAttr}>
+          <span class="pawn-dot" style="background:${escapeHtml(p.color)}"></span>
+          <span>${escapeHtml(p.name)} (${p.position})</span>
+        </button>
+      `;
+    }).join('');
+
+    const cellsHtml = Array.from({ length: 41 }, (_, pos) => {
+      const pawnsHere = list.filter(p => p.position === pos);
+      const isStart = pos === 0;
+      const isFinish = pos === 40;
+      const isMilestone = !isStart && !isFinish && pos % 10 === 0;
+      const label = isStart ? 'INÍCIO' : (isFinish ? 'FIM' : pos);
+      const pawnsHtml = pawnsHere.map(p =>
+        `<span class="board-pawn" style="background:${escapeHtml(p.color)}" title="${escapeHtml(p.name)}">${escapeHtml(p.name.charAt(0).toUpperCase())}</span>`
+      ).join('');
+      return `
+        <button class="board-cell ${isStart ? 'is-start' : ''} ${isFinish ? 'is-finish' : ''} ${isMilestone ? 'is-milestone' : ''}" data-board-pos="${pos}" type="button" title="Mover ${escapeHtml(activePawn.name)} para casa ${pos}">
+          <span class="board-cell-num">${label}</span>
+          <span class="board-pawns-wrap">${pawnsHtml}</span>
+        </button>
+      `;
+    }).join('');
+
+    el.innerHTML = `
+      <div class="board-panel">
+        <div class="board-head">
+          <h3>Tabuleiro</h3>
+          <span class="muted-sm">Toque em qualquer casa para mover</span>
+        </div>
+        <div class="board-pawn-bar">${pawnChipsHtml}</div>
+        <div class="board-step-controls">
+          <span class="board-step-label">Movendo: <strong>${escapeHtml(activePawn.name)}</strong> (casa ${activePawn.position})</span>
+          <div class="board-step-btns">
+            <button class="btn btn-outline btn-xs" data-step="-2" type="button">-2</button>
+            <button class="btn btn-outline btn-xs" data-step="-1" type="button">-1</button>
+            <button class="btn btn-accent btn-xs" data-step="1" type="button">+1</button>
+            <button class="btn btn-accent btn-xs" data-step="2" type="button">+2</button>
+          </div>
+        </div>
+        <div class="board-track-grid">${cellsHtml}</div>
+      </div>
+    `;
+
+    el.querySelectorAll('[data-select-pawn]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (canSelectAny) onSelectPawn(btn.dataset.selectPawn);
+      });
+    });
+
+    el.querySelectorAll('[data-step]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const delta = Number(btn.dataset.step);
+        const nextPos = Math.max(0, Math.min(40, activePawn.position + delta));
+        sfx.pop();
+        onMoveTo(activePawn.id, nextPos);
+      });
+    });
+
+    el.querySelectorAll('[data-board-pos]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const nextPos = Number(btn.dataset.boardPos);
+        sfx.pop();
+        onMoveTo(activePawn.id, nextPos);
+      });
+    });
+  }
+
+  function renderQpBoard() {
+    renderGameBoard('qp-board-container', {
+      players: state.qp.players,
+      selectedId: state.qp.selectedPawnId,
+      canSelectAny: true,
+      onSelectPawn: id => {
+        state.qp.selectedPawnId = id;
+        renderQpBoard();
+      },
+      onMoveTo: (id, pos) => {
+        const p = state.qp.players.find(x => x.id === id);
+        if (!p) return;
+        p.position = pos;
+        saveLocal(STORAGE_QP_PLAYERS, state.qp.players);
+        renderQpBoard();
+      }
+    });
+  }
+
   function renderQpPlayers() {
     const list = $('qp-players-list');
     if (!list) return;
@@ -816,6 +926,7 @@
         const p = state.qp.players.find(x => x.id === btn.dataset.qpAward);
         if (!p) return;
         p.score += winPts;
+        p.position = Math.min(40, (Number(p.position) || 0) + winPts);
         state.qp.answerVisible = true;
         saveLocal(STORAGE_QP_PLAYERS, state.qp.players);
         sfx.win();
@@ -830,10 +941,11 @@
         const p = state.qp.players.find(x => x.id === btn.dataset.qpMed);
         if (!p || opened === 0) return;
         p.score += opened;
+        p.position = Math.min(40, (Number(p.position) || 0) + opened);
         saveLocal(STORAGE_QP_PLAYERS, state.qp.players);
         sfx.pop();
         toast(`${p.name} avançou +${opened} casas como mediador!`, 'info');
-        renderQpPlayers();
+        renderQuickPlay();
       });
     });
 
@@ -1005,6 +1117,23 @@
       switcher.classList.add('hidden');
     }
     $('btn-room-reset-scores').classList.toggle('hidden', !isHost);
+
+    // Interactive Board (Room)
+    if (!state.room.selectedPawnId || !canDraw) {
+      state.room.selectedPawnId = myId;
+    }
+    renderGameBoard('room-board-container', {
+      players: r.players || [],
+      selectedId: state.room.selectedPawnId,
+      canSelectAny: canDraw,
+      onSelectPawn: id => {
+        state.room.selectedPawnId = id;
+        renderRoom();
+      },
+      onMoveTo: (id, pos) => {
+        sendRoomAction('move_piece', { targetPlayerId: id, position: pos });
+      }
+    });
 
     // Players list
     const playersSorted = [...(r.players || [])].sort((a, b) => b.score - a.score);
@@ -1698,17 +1827,25 @@ REGRAS DO ESTILO REAL DA CARTA PERFIL:
       const input = $('qp-new-player-input');
       const name = input.value.trim();
       if (!name) return;
-      state.qp.players.push({ id: uid('qp'), name, score: 0 });
+      const newId = uid('qp');
+      state.qp.players.push({
+        id: newId,
+        name,
+        score: 0,
+        position: 0,
+        color: PAWN_COLORS[state.qp.players.length % PAWN_COLORS.length]
+      });
+      state.qp.selectedPawnId = newId;
       input.value = '';
       saveLocal(STORAGE_QP_PLAYERS, state.qp.players);
-      renderQpPlayers();
+      renderQuickPlay();
     });
 
     $('qp-reset-scores').addEventListener('click', () => {
-      state.qp.players.forEach(p => { p.score = 0; });
+      state.qp.players.forEach(p => { p.score = 0; p.position = 0; });
       saveLocal(STORAGE_QP_PLAYERS, state.qp.players);
-      renderQpPlayers();
-      toast('Placar zerado.', 'info');
+      renderQuickPlay();
+      toast('Placar e tabuleiro zerados.', 'info');
     });
 
     $('btn-copy-code').addEventListener('click', () => {

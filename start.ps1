@@ -362,12 +362,16 @@ namespace PerfilOnlineServer
 
             int prevScore = Convert.ToInt32(winnerPlayer["score"]);
             winnerPlayer["score"] = prevScore + winnerPoints;
+            int prevPos = winnerPlayer.ContainsKey("position") ? Convert.ToInt32(winnerPlayer["position"]) : 0;
+            winnerPlayer["position"] = Math.Min(40, prevPos + winnerPoints);
 
             var mediator = room.Players.FirstOrDefault(p => GetStr(p, "id", "") == room.MediatorId);
             int actualMedPts = 0;
             if (mediator != null && GetStr(mediator, "id", "") != GetStr(winnerPlayer, "id", ""))
             {
                 mediator["score"] = Convert.ToInt32(mediator["score"]) + mediatorPoints;
+                int medPos = mediator.ContainsKey("position") ? Convert.ToInt32(mediator["position"]) : 0;
+                mediator["position"] = Math.Min(40, medPos + mediatorPoints);
                 actualMedPts = mediatorPoints;
             }
 
@@ -615,6 +619,7 @@ namespace PerfilOnlineServer
                         { "id", playerId },
                         { "name", playerName },
                         { "score", 0 },
+                        { "position", 0 },
                         { "color", PlayerColors[0] },
                         { "connected", true }
                     });
@@ -665,7 +670,8 @@ namespace PerfilOnlineServer
                                 { "id", pid },
                                 { "name", playerName },
                                 { "score", 0 },
-                                { "color", PlayerColors[room.Players.Count % PlayerColors.Length] },
+                                { "position", 0 },
+                                { "color", PlayerColors[room.Players.Count % PlayerColors.length] },
                                 { "connected", true }
                             };
                             room.Players.Add(player);
@@ -945,12 +951,25 @@ namespace PerfilOnlineServer
                                     foreach (var kv in payload) room.Settings[kv.Key] = kv.Value;
                                 }
                             }
+                            else if (type == "move_piece")
+                            {
+                                string targetId = GetStr(payload, "targetPlayerId", playerId);
+                                if (string.IsNullOrEmpty(targetId)) targetId = playerId;
+                                var target = room.Players.FirstOrDefault(p => GetStr(p, "id", "") == targetId);
+                                if (target != null && (targetId == playerId || isMediator || isHost))
+                                {
+                                    int nextPos = payload.ContainsKey("position") && payload["position"] != null ? Convert.ToInt32(payload["position"]) : 0;
+                                    if (nextPos < 0) nextPos = 0;
+                                    if (nextPos > 40) nextPos = 40;
+                                    target["position"] = nextPos;
+                                }
+                            }
                             else if (type == "reset_scores")
                             {
                                 if (!isHost) { errorMsg = "Apenas o anfitriao pode zerar o placar."; errorCode = 403; }
                                 else
                                 {
-                                    foreach (var p in room.Players) p["score"] = 0;
+                                    foreach (var p in room.Players) { p["score"] = 0; p["position"] = 0; }
                                     room.History.Clear();
                                     room.RoundNumber = 0;
                                     room.DeckOrder = ShuffleIds(room.DeckCards);
