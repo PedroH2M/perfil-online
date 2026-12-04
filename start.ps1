@@ -671,7 +671,7 @@ namespace PerfilOnlineServer
                                 { "name", playerName },
                                 { "score", 0 },
                                 { "position", 0 },
-                                { "color", PlayerColors[room.Players.Count % PlayerColors.length] },
+                                { "color", PlayerColors[room.Players.Count % PlayerColors.Length] },
                                 { "connected", true }
                             };
                             room.Players.Add(player);
