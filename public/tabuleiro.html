@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#161822" />
+  <title>Tabuleiro PERFIL — Mapa 2D &amp; 3D</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=JetBrains+Mono:wght@600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/tabuleiro.css" />
+</head>
+<body>
+  <div id="toast-container" aria-live="polite"></div>
+
+  <!-- Top Board HUD -->
+  <header class="board-hud-top">
+    <div class="hud-left">
+      <a class="hud-btn hud-back" id="btn-back-game" href="/">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+        <span>Jogo</span>
+      </a>
+      <div class="hud-title-group">
+        <h1>TABULEIRO PERFIL</h1>
+        <span class="hud-badge mono" id="board-mode-badge">MESA LOCAL</span>
+      </div>
+    </div>
+
+    <!-- 2D / 3D Switcher -->
+    <div class="dim-switcher" role="group" aria-label="Escolher visualização 2D ou 3D">
+      <button class="dim-btn active" id="btn-mode-2d" data-dim="2d" type="button">2D</button>
+      <button class="dim-btn" id="btn-mode-3d" data-dim="3d" type="button">3D</button>
+    </div>
+
+    <div class="hud-right">
+      <div class="cam-presets hidden" id="cam-presets">
+        <button class="hud-btn hud-btn-sm" data-cam="iso" type="button" title="Visão inclinada">Mesa</button>
+        <button class="hud-btn hud-btn-sm" data-cam="top" type="button" title="Visão de cima">Topo</button>
+      </div>
+      <button class="hud-btn hud-btn-sm" id="btn-copy-board-link" type="button" title="Copiar link do tabuleiro">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+        <span class="hide-xs">Link</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Viewport: 2D SVG Map & 3D WebGL Canvas -->
+  <main class="board-viewport">
+    <!-- 2D REAL PERFIL MAP -->
+    <section id="board-2d-view" class="board-stage active" aria-label="Mapa 2D do Tabuleiro PERFIL">
+      <div class="svg-board-wrapper">
+        <svg id="perfil-svg-board" viewBox="0 0 1100 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Tabuleiro PERFIL com 40 casas"></svg>
+      </div>
+      <div class="stage-hint" id="hint-2d">Toque em qualquer casa ou arraste um peão para andar livremente</div>
+    </section>
+
+    <!-- 3D REAL PERFIL MAP (THREE.JS) -->
+    <section id="board-3d-view" class="board-stage" aria-label="Mapa 3D do Tabuleiro PERFIL">
+      <div id="three-canvas-host" class="three-host"></div>
+      <div id="three-loading" class="three-loading">Carregando tabuleiro 3D...</div>
+      <div class="stage-hint">Arraste o fundo para girar · Scroll para zoom · Clique em uma casa para mover o peão</div>
+    </section>
+  </main>
+
+  <!-- Bottom Floating Player & Free-Move Control Dock -->
+  <footer class="board-dock">
+    <div class="dock-inner">
+      <div class="dock-pawns-row" id="dock-pawns-list"></div>
+
+      <div class="dock-controls-row">
+        <div class="dock-active-info" id="dock-active-info">Selecione um peão</div>
+        <div class="dock-step-btns">
+          <button class="step-btn" data-step="-2" type="button">-2</button>
+          <button class="step-btn" data-step="-1" type="button">-1</button>
+          <button class="step-btn step-accent" data-step="1" type="button">+1</button>
+          <button class="step-btn step-accent" data-step="2" type="button">+2</button>
+          <button class="step-btn step-ghost hidden" id="btn-add-local-pawn" type="button">+ Peão</button>
+          <button class="step-btn step-ghost" id="btn-reset-pawns" type="button" title="Voltar todos para o Início">Zerar</button>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="/tabuleiro.js"></script>
+</body>
+</html>

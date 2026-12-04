@@ -757,11 +757,11 @@ namespace PerfilOnlineServer
                     lock (room.SyncRoot)
                     {
                         var actor = room.Players.FirstOrDefault(p => GetStr(p, "id", "") == playerId);
-                        if (actor == null) { errorMsg = "Jogador nao pertence a sala"; errorCode = 403; }
+                        if (actor == null && type != "move_piece") { errorMsg = "Jogador nao pertence a sala"; errorCode = 403; }
                         else
                         {
-                            bool isMediator = room.MediatorId == playerId;
-                            bool isHost = room.HostId == playerId;
+                            bool isMediator = actor != null && room.MediatorId == playerId;
+                            bool isHost = actor != null && room.HostId == playerId;
 
                             if (type == "draw_card")
                             {
@@ -956,7 +956,7 @@ namespace PerfilOnlineServer
                                 string targetId = GetStr(payload, "targetPlayerId", playerId);
                                 if (string.IsNullOrEmpty(targetId)) targetId = playerId;
                                 var target = room.Players.FirstOrDefault(p => GetStr(p, "id", "") == targetId);
-                                if (target != null && (targetId == playerId || isMediator || isHost))
+                                if (target != null)
                                 {
                                     int nextPos = payload.ContainsKey("position") && payload["position"] != null ? Convert.ToInt32(payload["position"]) : 0;
                                     if (nextPos < 0) nextPos = 0;

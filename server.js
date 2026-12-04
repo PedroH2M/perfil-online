@@ -440,10 +440,10 @@ const server = http.createServer(async (req, res) => {
     try {
       const { playerId, type, payload = {} } = await parseBody(req);
       const actor = room.players.find(p => p.id === playerId);
-      if (!actor) return sendJson(res, 403, { error: 'Jogador não pertence à sala' });
+      if (!actor && type !== 'move_piece') return sendJson(res, 403, { error: 'Jogador não pertence à sala' });
 
-      const isMediator = room.mediatorId === playerId;
-      const isHost = room.hostId === playerId;
+      const isMediator = actor ? room.mediatorId === playerId : false;
+      const isHost = actor ? room.hostId === playerId : false;
 
       if (type === 'draw_card') {
         if (!isMediator && !isHost) return sendJson(res, 403, { error: 'Apenas o mediador pode puxar carta.' });
@@ -575,7 +575,7 @@ const server = http.createServer(async (req, res) => {
       } else if (type === 'move_piece') {
         const targetId = payload.targetPlayerId || playerId;
         const target = room.players.find(p => p.id === targetId);
-        if (target && (targetId === playerId || isMediator || isHost)) {
+        if (target) {
           const nextPos = Math.max(0, Math.min(40, Number(payload.position) || 0));
           target.position = nextPos;
         }

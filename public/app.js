@@ -8,7 +8,8 @@
   const STORAGE_SOUND_KEY = 'perfil_online_sound_v1';
 
   const CATEGORIES = ['Pessoa', 'Lugar', 'Coisa', 'Ano', 'Digital'];
-  const PAWN_COLORS = ['#ff4b33', '#2563eb', '#16a34a', '#d97706', '#8b5cf6', '#ec4899', '#0d9488', '#ea580c'];
+  const PAWN_COLORS = ['#ff4b33', '#2563eb', '#16a34a', '#eab308', '#8b5cf6', '#ec4899', '#0d9488', '#f97316'];
+  const boardSyncChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('perfil_board_sync') : null;
 
   const CATEGORY_SAY = {
     Pessoa: 'Diga: Eu sou uma <strong>PESSOA</strong>',
@@ -137,7 +138,12 @@
   }
 
   function saveLocal(key, val) {
-    try { localStorage.setItem(key, JSON.stringify(val)); } catch { /* ignore */ }
+    try {
+      localStorage.setItem(key, JSON.stringify(val));
+      if (key === STORAGE_QP_PLAYERS) {
+        boardSyncChannel?.postMessage({ type: 'local_players_updated', players: val });
+      }
+    } catch { /* ignore */ }
   }
 
   function escapeHtml(str) {
@@ -787,7 +793,7 @@
     });
   }
 
-  function renderGameBoard(containerId, { players, selectedId, canSelectAny, onSelectPawn, onMoveTo }) {
+  function renderBoardLauncherCard(containerId, { players, boardUrl, subtitle }) {
     const el = $(containerId);
     if (!el) return;
     const list = (players || []).map((p, idx) => ({
@@ -796,100 +802,44 @@
       color: p.color || PAWN_COLORS[idx % PAWN_COLORS.length]
     }));
 
-    const activePawn = list.find(p => p.id === selectedId) || list[0];
-    if (!activePawn) {
-      el.innerHTML = '';
-      return;
-    }
-
-    const pawnChipsHtml = list.map(p => {
-      const isSel = p.id === activePawn.id;
-      const disabledAttr = (!canSelectAny && !isSel) ? 'disabled style="opacity:0.6;cursor:default;"' : '';
+    const pawnsSummary = list.map(p => {
+      const posLbl = p.position === 0 ? 'Início' : (p.position === 40 ? 'PERFIL' : `Casa ${p.position}`);
       return `
-        <button class="pawn-select-chip ${isSel ? 'active' : ''}" data-select-pawn="${escapeHtml(p.id)}" type="button" ${disabledAttr}>
+        <span class="pawn-select-chip" style="cursor:default;">
           <span class="pawn-dot" style="background:${escapeHtml(p.color)}"></span>
-          <span>${escapeHtml(p.name)} (${p.position})</span>
-        </button>
-      `;
-    }).join('');
-
-    const cellsHtml = Array.from({ length: 41 }, (_, pos) => {
-      const pawnsHere = list.filter(p => p.position === pos);
-      const isStart = pos === 0;
-      const isFinish = pos === 40;
-      const isMilestone = !isStart && !isFinish && pos % 10 === 0;
-      const label = isStart ? 'INÍCIO' : (isFinish ? 'FIM' : pos);
-      const pawnsHtml = pawnsHere.map(p =>
-        `<span class="board-pawn" style="background:${escapeHtml(p.color)}" title="${escapeHtml(p.name)}">${escapeHtml(p.name.charAt(0).toUpperCase())}</span>`
-      ).join('');
-      return `
-        <button class="board-cell ${isStart ? 'is-start' : ''} ${isFinish ? 'is-finish' : ''} ${isMilestone ? 'is-milestone' : ''}" data-board-pos="${pos}" type="button" title="Mover ${escapeHtml(activePawn.name)} para casa ${pos}">
-          <span class="board-cell-num">${label}</span>
-          <span class="board-pawns-wrap">${pawnsHtml}</span>
-        </button>
+          <span>${escapeHtml(p.name)} · <strong>${posLbl}</strong></span>
+        </span>
       `;
     }).join('');
 
     el.innerHTML = `
       <div class="board-panel">
         <div class="board-head">
-          <h3>Tabuleiro</h3>
-          <span class="muted-sm">Toque em qualquer casa para mover</span>
+          <h3>Mapa do Tabuleiro (2D / 3D)</h3>
+          <span class="live-tag mono">40 CASAS</span>
         </div>
-        <div class="board-pawn-bar">${pawnChipsHtml}</div>
-        <div class="board-step-controls">
-          <span class="board-step-label">Movendo: <strong>${escapeHtml(activePawn.name)}</strong> (casa ${activePawn.position})</span>
-          <div class="board-step-btns">
-            <button class="btn btn-outline btn-xs" data-step="-2" type="button">-2</button>
-            <button class="btn btn-outline btn-xs" data-step="-1" type="button">-1</button>
-            <button class="btn btn-accent btn-xs" data-step="1" type="button">+1</button>
-            <button class="btn btn-accent btn-xs" data-step="2" type="button">+2</button>
-          </div>
+        <p class="muted-sm" style="margin-bottom:0.7rem;">${escapeHtml(subtitle)}</p>
+        <div class="board-pawn-bar">${pawnsSummary || '<span class="muted-sm">Adicione jogadores abaixo</span>'}</div>
+        <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+          <a class="btn btn-accent btn-sm" href="${escapeHtml(boardUrl)}" target="_blank" rel="noopener" style="flex:1;text-decoration:none;">Abrir Mapa 2D / 3D ↗</a>
+          <button class="btn btn-outline btn-sm" data-copy-board-url="${escapeHtml(boardUrl)}" type="button">Copiar Link</button>
         </div>
-        <div class="board-track-grid">${cellsHtml}</div>
       </div>
     `;
 
-    el.querySelectorAll('[data-select-pawn]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        if (canSelectAny) onSelectPawn(btn.dataset.selectPawn);
-      });
-    });
-
-    el.querySelectorAll('[data-step]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const delta = Number(btn.dataset.step);
-        const nextPos = Math.max(0, Math.min(40, activePawn.position + delta));
-        sfx.pop();
-        onMoveTo(activePawn.id, nextPos);
-      });
-    });
-
-    el.querySelectorAll('[data-board-pos]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const nextPos = Number(btn.dataset.boardPos);
-        sfx.pop();
-        onMoveTo(activePawn.id, nextPos);
-      });
+    el.querySelector('[data-copy-board-url]')?.addEventListener('click', ev => {
+      const rel = ev.currentTarget.dataset.copyBoardUrl;
+      const full = new URL(rel, window.location.origin).toString();
+      navigator.clipboard?.writeText(full);
+      toast('Link do tabuleiro copiado!', 'success');
     });
   }
 
   function renderQpBoard() {
-    renderGameBoard('qp-board-container', {
+    renderBoardLauncherCard('qp-board-container', {
       players: state.qp.players,
-      selectedId: state.qp.selectedPawnId,
-      canSelectAny: true,
-      onSelectPawn: id => {
-        state.qp.selectedPawnId = id;
-        renderQpBoard();
-      },
-      onMoveTo: (id, pos) => {
-        const p = state.qp.players.find(x => x.id === id);
-        if (!p) return;
-        p.position = pos;
-        saveLocal(STORAGE_QP_PLAYERS, state.qp.players);
-        renderQpBoard();
-      }
+      boardUrl: '/tabuleiro.html?modo=local',
+      subtitle: 'Abra o mapa real estilo PERFIL em 2D ou 3D em outra aba ou tela e mova os peões livremente.'
     });
   }
 
@@ -1118,21 +1068,15 @@
     }
     $('btn-room-reset-scores').classList.toggle('hidden', !isHost);
 
-    // Interactive Board (Room)
-    if (!state.room.selectedPawnId || !canDraw) {
-      state.room.selectedPawnId = myId;
-    }
-    renderGameBoard('room-board-container', {
+    // Separate Board Link (2D / 3D) inside Room
+    const roomBoardUrl = `/tabuleiro.html?sala=${encodeURIComponent(r.code)}&playerId=${encodeURIComponent(myId)}`;
+    const topBoardBtn = $('btn-room-open-board');
+    if (topBoardBtn) topBoardBtn.href = roomBoardUrl;
+
+    renderBoardLauncherCard('room-board-container', {
       players: r.players || [],
-      selectedId: state.room.selectedPawnId,
-      canSelectAny: canDraw,
-      onSelectPawn: id => {
-        state.room.selectedPawnId = id;
-        renderRoom();
-      },
-      onMoveTo: (id, pos) => {
-        sendRoomAction('move_piece', { targetPlayerId: id, position: pos });
-      }
+      boardUrl: roomBoardUrl,
+      subtitle: 'Abra o mapa real em 2D ou 3D em uma aba/tela separada — os peões sincronizam em tempo real com a sala!'
     });
 
     // Players list
@@ -2072,7 +2016,21 @@ REGRAS DO ESTILO REAL DA CARTA PERFIL:
     });
   }
 
-  // ==================== BOOT ====================
+    // Sync local pawn positions from separate /tabuleiro.html tab
+    boardSyncChannel?.addEventListener('message', ev => {
+      if (ev.data?.type === 'local_players_updated' && Array.isArray(ev.data.players)) {
+        state.qp.players = ev.data.players;
+        if (state.activeView === 'quickplay') renderQuickPlay();
+      }
+    });
+    window.addEventListener('storage', ev => {
+      if (ev.key === STORAGE_QP_PLAYERS) {
+        state.qp.players = loadLocal(STORAGE_QP_PLAYERS, state.qp.players);
+        if (state.activeView === 'quickplay') renderQuickPlay();
+      }
+    });
+
+    // ==================== BOOT ====================
   bindEvents();
   initServerAndDecks();
 })();
