@@ -104,6 +104,10 @@
               <label for="create-deck-select">Deck da partida</label>
               <select id="create-deck-select"></select>
             </div>
+            <div class="field">
+              <label for="opt-response-time">Tempo de resposta (segundos, 0 = sem limite)</label>
+              <input id="opt-response-time" type="number" min="0" max="300" step="5" value="30" />
+            </div>
             <div class="toggle-stack">
               <label class="checkbox-label">
                 <input type="checkbox" id="opt-players-reveal" checked />
@@ -170,7 +174,14 @@
           <button class="cat-chip" data-cat="Ano" type="button">Ano</button>
           <button class="cat-chip" data-cat="Digital" type="button">Digital</button>
         </div>
+
+        <div class="timer-config-box">
+          <label for="qp-response-time">Tempo (s):</label>
+          <input id="qp-response-time" type="number" min="0" max="300" step="5" value="30" title="Segundos para responder (0 = sem limite)" />
+        </div>
       </div>
+
+      <div id="qp-turn-banner" class="turn-banner hidden"></div>
 
       <div class="table-layout">
         <!-- Swipeable Zebra Card Deck Stage -->
@@ -229,8 +240,14 @@
           <span id="room-deck-name" class="room-deck-title">Deck</span>
           <span class="mono muted-sm" id="room-deck-remaining"></span>
           <select id="room-deck-switcher" class="select-sm hidden" aria-label="Trocar deck da sala"></select>
+          <div class="timer-config-box hidden" id="room-timer-config-wrap">
+            <label for="room-response-time">Tempo (s):</label>
+            <input id="room-response-time" type="number" min="0" max="300" step="5" value="30" title="Segundos para responder (0 = sem limite)" />
+          </div>
         </div>
       </div>
+
+      <div id="room-turn-banner" class="turn-banner hidden"></div>
 
       <div class="table-layout">
         <div class="deck-stage-col">
@@ -323,15 +340,31 @@
           <span class="clue-popup-badge mono" id="clue-popup-number">DICA #01</span>
           <span class="clue-popup-category" id="clue-popup-category">PERFIL</span>
         </div>
-        <button class="icon-btn modal-close" data-close="modal-clue-popup" type="button" aria-label="Fechar popup">✕</button>
+        <div class="clue-popup-head-right">
+          <span class="clue-popup-timer mono hidden" id="clue-popup-timer">30s</span>
+          <button class="icon-btn modal-close" data-close="modal-clue-popup" type="button" aria-label="Fechar popup">✕</button>
+        </div>
       </div>
+      <div class="clue-popup-timer-bar-wrap hidden" id="clue-popup-timer-bar-wrap">
+        <div class="clue-popup-timer-bar" id="clue-popup-timer-bar"></div>
+      </div>
+      <div class="clue-popup-turn-strip hidden" id="clue-popup-turn-strip"></div>
       <div class="clue-popup-body">
         <p class="clue-popup-text" id="clue-popup-text">...</p>
       </div>
+      <div class="clue-popup-answer-zone hidden" id="clue-popup-answer-zone">
+        <form id="clue-popup-answer-form" class="clue-popup-answer-form">
+          <input id="clue-popup-answer-input" type="text" placeholder="Qual é a sua resposta?" maxlength="120" autocomplete="off" />
+          <button class="btn btn-accent btn-sm" type="submit">Responder</button>
+        </form>
+        <div id="clue-popup-answer-feedback" class="clue-popup-feedback hidden"></div>
+      </div>
+      <div class="clue-popup-wait-note hidden" id="clue-popup-wait-note"></div>
       <div class="clue-popup-stats mono" id="clue-popup-stats"></div>
       <div class="clue-popup-actions">
+        <button class="btn btn-outline btn-sm hidden" id="clue-popup-pass-btn" type="button">Passar vez</button>
         <button class="btn btn-outline btn-sm hidden" id="clue-popup-random-btn" type="button">Sortear outra</button>
-        <button class="btn btn-accent btn-sm modal-close" data-close="modal-clue-popup" type="button">Entendi</button>
+        <button class="btn btn-ink btn-sm modal-close" id="clue-popup-close-btn" data-close="modal-clue-popup" type="button">Fechar</button>
       </div>
     </div>
   </div>

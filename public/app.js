@@ -6,6 +6,7 @@
   const STORAGE_PLAYER_NAME = 'perfil_online_player_name_v1';
   const STORAGE_GEMINI_KEY = 'perfil_online_gemini_key_v1';
   const STORAGE_SOUND_KEY = 'perfil_online_sound_v1';
+  const STORAGE_RESPONSE_TIME = 'perfil_online_response_time_v1';
   const RAILWAY_BACKEND_URL = 'https://perfil-backend-production.up.railway.app';
   const IS_LOCAL_HOST = /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname) || window.location.hostname.endsWith('.up.railway.app');
   const API_BASE = IS_LOCAL_HOST ? '' : RAILWAY_BACKEND_URL;
@@ -100,6 +101,8 @@
       answerVisible: false,
       animateRise: false,
       selectedPawnId: 'qp1',
+      turnPlayerId: 'qp1',
+      responseTimeSec: Number(loadLocal(STORAGE_RESPONSE_TIME, 30)) || 0,
       players: loadLocal(STORAGE_QP_PLAYERS, [
         { id: 'qp1', name: 'Jogador 1', score: 0, position: 0, color: '#ff4b33' },
         { id: 'qp2', name: 'Jogador 2', score: 0, position: 0, color: '#2563eb' }
@@ -185,15 +188,121 @@
     return CATEGORY_SAY[cat] || `Diga: Eu sou <strong>${escapeHtml((cat || 'PERFIL').toUpperCase())}</strong>`;
   }
 
-  let cluePopupRandomHandler = null;
+  function normalizeAnswerText(str) {
+    return String(str || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
 
-  function showCluePopup({ index, text, category, openedCount, totalClues = 20, onRandom = null }) {
+  function matchesCardAnswer(guessText, card) {
+    if (!card) return false;
+    const g = normalizeAnswerText(guessText);
+    if (!g) return false;
+    const targets = [card.answer, ...(card.aliases || [])].map(normalizeAnswerText).filter(Boolean);
+    return targets.some(t => t === g);
+  }
+
+  function getActiveQpTurnPlayer() {
+    if (!state.qp.players || state.qp.players.length === 0) return null;
+    let p = state.qp.players.find(x => x.id === state.qp.turnPlayerId);
+    if (!p) {
+      p = state.qp.players[0];
+      state.qp.turnPlayerId = p.id;
+    }
+    return p;
+  }
+
+  function advanceQpTurn() {
+    if (!state.qp.players || state.qp.players.length === 0) return null;
+    const idx = state.qp.players.findIndex(x => x.id === state.qp.turnPlayerId);
+    const next = state.qp.players[(idx + 1) % state.qp.players.length];
+    state.qp.turnPlayerId = next.id;
+    return next;
+  }
+
+  let cluePopupRandomHandler = null;
+  let cluePopupAnswerHandler = null;
+  let cluePopupPassHandler = null;
+  let clueTimerInterval = null;
+
+  function stopClueTimer() {
+    if (clueTimerInterval) {
+      clearInterval(clueTimerInterval);
+      clueTimerInterval = null;
+    }
+  }
+
+  function closeCluePopup() {
+    stopClueTimer();
+    $('modal-clue-popup')?.classList.add('hidden');
+  }
+
+  function startClueTimer(totalSec, onExpire) {
+    stopClueTimer();
+    const timerEl = $('clue-popup-timer');
+    const barWrap = $('clue-popup-timer-bar-wrap');
+    const barEl = $('clue-popup-timer-bar');
+    if (!timerEl || !barWrap || !barEl) return;
+
+    const secs = Math.max(0, Number(totalSec) || 0);
+    if (secs <= 0) {
+      timerEl.classList.add('hidden');
+      barWrap.classList.add('hidden');
+      return;
+    }
+
+    timerEl.classList.remove('hidden', 'is-urgent');
+    barWrap.classList.remove('hidden');
+    let remainingMs = secs * 1000;
+    const startTs = Date.now();
+    const endTs = startTs + remainingMs;
+
+    const paint = () => {
+      remainingMs = Math.max(0, endTs - Date.now());
+      const remSec = Math.ceil(remainingMs / 1000);
+      timerEl.textContent = `${remSec}s`;
+      timerEl.classList.toggle('is-urgent', remSec <= 5 && remSec > 0);
+      barEl.style.width = `${(remainingMs / (secs * 1000)) * 100}%`;
+      if (remainingMs <= 0) {
+        stopClueTimer();
+        if (typeof onExpire === 'function') onExpire();
+      }
+    };
+    paint();
+    clueTimerInterval = setInterval(paint, 120);
+  }
+
+  function showCluePopup({
+    index,
+    text,
+    category,
+    openedCount,
+    totalClues = 20,
+    turnPlayerName = '',
+    canAnswer = false,
+    waitMessage = '',
+    timerSec = 0,
+    onSubmitAnswer = null,
+    onPassTurn = null,
+    onTimeout = null,
+    onRandom = null
+  }) {
     const modal = $('modal-clue-popup');
     const cardEl = $('clue-popup-card');
     const badgeEl = $('clue-popup-number');
     const catEl = $('clue-popup-category');
     const textEl = $('clue-popup-text');
     const statsEl = $('clue-popup-stats');
+    const turnStrip = $('clue-popup-turn-strip');
+    const answerZone = $('clue-popup-answer-zone');
+    const answerInput = $('clue-popup-answer-input');
+    const feedbackEl = $('clue-popup-answer-feedback');
+    const waitNote = $('clue-popup-wait-note');
+    const passBtn = $('clue-popup-pass-btn');
     const randomBtn = $('clue-popup-random-btn');
     if (!modal || !cardEl) return;
 
@@ -203,7 +312,6 @@
     const mediatorPts = openedCount;
 
     cardEl.classList.toggle('is-action', isAct);
-    // Retrigger animation on consecutive opens
     cardEl.style.animation = 'none';
     void cardEl.offsetWidth;
     cardEl.style.animation = '';
@@ -217,12 +325,62 @@
       <span>Mediador <strong>+${mediatorPts}</strong></span>
     `;
 
+    if (turnPlayerName) {
+      turnStrip.classList.remove('hidden');
+      turnStrip.textContent = isAct
+        ? `Carta de ação sorteada por ${turnPlayerName}`
+        : `Vez de ${turnPlayerName} responder`;
+    } else {
+      turnStrip.classList.add('hidden');
+    }
+
+    feedbackEl.classList.add('hidden');
+    feedbackEl.className = 'clue-popup-feedback hidden';
+    feedbackEl.textContent = '';
+
+    cluePopupAnswerHandler = onSubmitAnswer;
+    cluePopupPassHandler = onPassTurn;
     cluePopupRandomHandler = onRandom;
+
+    if (!isAct && canAnswer && onSubmitAnswer) {
+      answerZone.classList.remove('hidden');
+      waitNote.classList.add('hidden');
+      answerInput.value = '';
+      answerInput.disabled = false;
+      answerInput.placeholder = turnPlayerName ? `Resposta de ${turnPlayerName}...` : 'Qual é a sua resposta?';
+      setTimeout(() => answerInput.focus(), 80);
+    } else if (!isAct && waitMessage) {
+      answerZone.classList.add('hidden');
+      waitNote.classList.remove('hidden');
+      waitNote.textContent = waitMessage;
+    } else {
+      answerZone.classList.add('hidden');
+      waitNote.classList.add('hidden');
+    }
+
+    if (passBtn) {
+      passBtn.classList.toggle('hidden', !onPassTurn);
+      passBtn.textContent = isAct ? 'Próximo jogador' : 'Passar vez';
+    }
     if (randomBtn) {
-      randomBtn.classList.toggle('hidden', !onRandom || openedCount >= totalClues);
+      randomBtn.classList.toggle('hidden', !onRandom || openedCount >= totalClues || Boolean(onSubmitAnswer));
     }
 
     modal.classList.remove('hidden');
+
+    if (!isAct && timerSec > 0 && (canAnswer || waitMessage)) {
+      startClueTimer(timerSec, () => {
+        if (typeof onTimeout === 'function') {
+          onTimeout();
+        } else {
+          toast('Tempo esgotado!', 'info');
+        }
+      });
+    } else {
+      stopClueTimer();
+      $('clue-popup-timer')?.classList.add('hidden');
+      $('clue-popup-timer-bar-wrap')?.classList.add('hidden');
+    }
   }
 
   function toast(msg, type = 'info') {
@@ -639,6 +797,77 @@
     renderQuickPlay();
   }
 
+  function openQuickPlayCluePopup(index, isNew = false) {
+    const card = state.qp.currentCard;
+    if (!card) return;
+    const clueText = card.clues[index];
+    const isAct = isActionClue(clueText);
+    const turnPlayer = getActiveQpTurnPlayer();
+    const timerSec = Math.max(0, Number(state.qp.responseTimeSec) || 0);
+
+    const handlePass = () => {
+      stopClueTimer();
+      const next = advanceQpTurn();
+      closeCluePopup();
+      if (next) toast(`Vez de ${next.name} escolher a próxima dica!`, 'info');
+      renderQuickPlay();
+    };
+
+    const handleSubmit = guessText => {
+      stopClueTimer();
+      const fb = $('clue-popup-answer-feedback');
+      if (matchesCardAnswer(guessText, card)) {
+        const opened = state.qp.revealedClues.length;
+        const winPts = Math.max(1, card.clues.length - opened);
+        if (turnPlayer) {
+          turnPlayer.score += winPts;
+          turnPlayer.position = Math.min(40, (Number(turnPlayer.position) || 0) + winPts);
+          saveLocal(STORAGE_QP_PLAYERS, state.qp.players);
+        }
+        state.qp.answerVisible = true;
+        sfx.win();
+        launchConfetti();
+        if (fb) {
+          fb.className = 'clue-popup-feedback is-right';
+          fb.textContent = `Acertou! Era "${card.answer}" (+${winPts} casas)!`;
+        }
+        renderQuickPlay();
+        setTimeout(() => closeCluePopup(), 1400);
+      } else {
+        sfx.pop();
+        const next = advanceQpTurn();
+        if (fb) {
+          fb.className = 'clue-popup-feedback is-wrong';
+          fb.textContent = `Não é "${guessText}". Vez de ${next ? next.name : 'próximo jogador'}!`;
+        }
+        renderQuickPlay();
+        setTimeout(() => closeCluePopup(), 1200);
+      }
+    };
+
+    showCluePopup({
+      index,
+      text: clueText,
+      category: card.category,
+      openedCount: state.qp.revealedClues.length,
+      totalClues: card.clues.length,
+      turnPlayerName: turnPlayer ? turnPlayer.name : '',
+      canAnswer: !isAct && isNew && Boolean(turnPlayer),
+      waitMessage: '',
+      timerSec: (!isAct && isNew) ? timerSec : 0,
+      onSubmitAnswer: isNew ? handleSubmit : null,
+      onPassTurn: isNew ? handlePass : null,
+      onTimeout: isNew ? () => {
+        sfx.action();
+        const next = advanceQpTurn();
+        toast(`Tempo esgotado! Vez de ${next ? next.name : 'próximo jogador'}.`, 'action');
+        closeCluePopup();
+        renderQuickPlay();
+      } : null,
+      onRandom: null
+    });
+  }
+
   function revealQuickPlayClue(index) {
     const card = state.qp.currentCard;
     if (!card || index < 0 || index >= card.clues.length) return;
@@ -646,24 +875,12 @@
     if (isNew) {
       state.qp.revealedClues.push(index);
       state.qp.animateRise = false;
-    }
-    const clueText = card.clues[index];
-    if (isNew) {
-      if (isActionClue(clueText)) {
-        sfx.action();
-      } else {
-        sfx.pop();
-      }
+      const clueText = card.clues[index];
+      if (isActionClue(clueText)) sfx.action();
+      else sfx.pop();
       renderQuickPlay();
     }
-    showCluePopup({
-      index,
-      text: clueText,
-      category: card.category,
-      openedCount: state.qp.revealedClues.length,
-      totalClues: card.clues.length,
-      onRandom: () => revealRandomQuickPlayClue()
-    });
+    openQuickPlayCluePopup(index, isNew);
   }
 
   function revealRandomQuickPlayClue() {
@@ -688,6 +905,34 @@
 
     renderQpBoard();
     renderQpPlayers();
+
+    // Update Quick Play Turn Banner
+    const turnBanner = $('qp-turn-banner');
+    const turnPlayer = getActiveQpTurnPlayer();
+    const timerInput = $('qp-response-time');
+    if (timerInput && document.activeElement !== timerInput) {
+      timerInput.value = String(state.qp.responseTimeSec ?? 30);
+    }
+    if (turnBanner) {
+      if (turnPlayer) {
+        turnBanner.classList.remove('hidden');
+        turnBanner.classList.add('is-my-turn');
+        turnBanner.innerHTML = `
+          <div class="turn-banner-info">
+            <span class="turn-dot"></span>
+            <span>Turno de <strong>${escapeHtml(turnPlayer.name)}</strong> — escolha uma dica e responda</span>
+          </div>
+          <button class="btn btn-outline btn-xs" id="qp-skip-turn-btn" type="button">Passar vez</button>
+        `;
+        $('qp-skip-turn-btn')?.addEventListener('click', () => {
+          const next = advanceQpTurn();
+          if (next) toast(`Vez de ${next.name}!`, 'info');
+          renderQuickPlay();
+        });
+      } else {
+        turnBanner.classList.add('hidden');
+      }
+    }
 
     const container = $('qp-card-container');
     const card = state.qp.currentCard;
@@ -1041,20 +1286,51 @@
         if (nextData.currentCard && nextRevealed.length > prevCount) {
           const newestIdx = nextRevealed[nextRevealed.length - 1];
           const txt = nextData.currentCard.revealedTexts?.[newestIdx] || nextData.currentCard.clues?.[newestIdx] || '';
-          const canRev = nextData.roundStatus === 'playing' && (nextData.mediatorId === state.room.playerId || nextData.settings?.allowPlayersReveal);
-          if (isActionClue(txt)) {
-            sfx.action();
-          } else {
-            sfx.pop();
-          }
+          const isAct = isActionClue(txt);
+          if (isAct) sfx.action();
+          else sfx.pop();
+
+          const myId = state.room.playerId;
+          const isMed = nextData.mediatorId === myId;
+          const isHost = nextData.hostId === myId;
+          const turnPlayer = (nextData.players || []).find(p => p.id === nextData.turnPlayerId);
+          const isMyTurn = nextData.turnPlayerId === myId && !isMed;
+          const timerSec = Math.max(0, Number(nextData.settings?.responseTimeSec ?? 30) || 0);
+
           showCluePopup({
             index: newestIdx,
             text: txt,
             category: nextData.currentCard.category,
             openedCount: nextRevealed.length,
             totalClues: nextData.currentCard.totalClues || 20,
-            onRandom: canRev ? () => sendRoomAction('reveal_clue', { random: true }) : null
+            turnPlayerName: turnPlayer ? turnPlayer.name : '',
+            canAnswer: !isAct && isMyTurn && nextData.roundStatus === 'playing',
+            waitMessage: !isAct && !isMyTurn && nextData.roundStatus === 'playing'
+              ? `Só ${turnPlayer ? turnPlayer.name : 'o jogador da vez'} pode responder agora.`
+              : '',
+            timerSec: (!isAct && nextData.roundStatus === 'playing') ? timerSec : 0,
+            onSubmitAnswer: isMyTurn ? async answerText => {
+              stopClueTimer();
+              await sendRoomAction('guess', { text: answerText });
+              closeCluePopup();
+            } : null,
+            onPassTurn: (isMyTurn || isMed || isHost) ? async () => {
+              stopClueTimer();
+              await sendRoomAction('pass_turn');
+              closeCluePopup();
+            } : null,
+            onTimeout: isMyTurn ? async () => {
+              sfx.action();
+              toast('Tempo esgotado! Passando a vez...', 'action');
+              await sendRoomAction('pass_turn');
+              closeCluePopup();
+            } : null,
+            onRandom: null
           });
+        } else if (prevStatus === 'playing' && nextData.roundStatus === 'revealed') {
+          closeCluePopup();
+        } else if (nextData.awaitingAnswerClue === null && !$('modal-clue-popup')?.classList.contains('hidden')) {
+          closeCluePopup();
         }
         state.room.lastRevealedCount = nextRevealed.length;
 
@@ -1130,6 +1406,39 @@
     }
     $('btn-room-reset-scores').classList.toggle('hidden', !isHost);
 
+    // Response timer config inside Room
+    const roomTimerWrap = $('room-timer-config-wrap');
+    const roomTimerInput = $('room-response-time');
+    if (roomTimerWrap && roomTimerInput) {
+      roomTimerWrap.classList.toggle('hidden', !canDraw);
+      if (document.activeElement !== roomTimerInput) {
+        roomTimerInput.value = String(r.settings?.responseTimeSec ?? 30);
+      }
+    }
+
+    // Room Turn Banner
+    const turnPlayer = (r.players || []).find(p => p.id === r.turnPlayerId);
+    const isMyTurn = r.roundStatus === 'playing' && r.turnPlayerId === myId && !isMediator;
+    const roomTurnBanner = $('room-turn-banner');
+    if (roomTurnBanner) {
+      if (r.roundStatus === 'playing' && turnPlayer) {
+        roomTurnBanner.classList.remove('hidden');
+        roomTurnBanner.classList.toggle('is-my-turn', isMyTurn);
+        roomTurnBanner.innerHTML = `
+          <div class="turn-banner-info">
+            <span class="turn-dot"></span>
+            <span>${isMyTurn
+              ? '<strong>SUA VEZ!</strong> Escolha uma dica na carta e responda'
+              : `Turno de <strong>${escapeHtml(turnPlayer.name)}</strong> — só ${escapeHtml(turnPlayer.name)} escolhe e responde`}</span>
+          </div>
+          ${(isMyTurn || canDraw) ? `<button class="btn btn-outline btn-xs" id="room-skip-turn-btn" type="button">Passar vez</button>` : ''}
+        `;
+        $('room-skip-turn-btn')?.addEventListener('click', () => sendRoomAction('pass_turn'));
+      } else {
+        roomTurnBanner.classList.add('hidden');
+      }
+    }
+
     // Separate Board Link (2D / 3D) inside Room
     const roomBoardUrl = `/tabuleiro.html?sala=${encodeURIComponent(r.code)}&playerId=${encodeURIComponent(myId)}`;
     const topBoardBtn = $('btn-room-open-board');
@@ -1146,17 +1455,19 @@
     $('room-players-list').innerHTML = playersSorted.map(p => {
       const pIsMed = p.id === r.mediatorId;
       const pIsMe = p.id === myId;
+      const pIsTurn = r.roundStatus === 'playing' && p.id === r.turnPlayerId && !pIsMed;
       return `
-        <div class="player-row ${pIsMe ? 'is-me' : ''} ${pIsMed ? 'is-mediator' : ''}">
+        <div class="player-row ${pIsMe ? 'is-me' : ''} ${pIsMed ? 'is-mediator' : ''} ${pIsTurn ? 'is-turn' : ''}">
           <div class="player-left">
             <span class="player-avatar">${escapeHtml(p.name.charAt(0).toUpperCase())}</span>
             <span class="player-name">${escapeHtml(p.name)}${pIsMe ? ' (você)' : ''}</span>
             ${pIsMed ? `<span class="med-tag">Med</span>` : ''}
+            ${pIsTurn ? `<span class="turn-tag">VEZ</span>` : ''}
           </div>
           <div class="player-right">
             <span class="score-pill">${p.score}</span>
             ${canDraw && r.roundStatus === 'playing' && !pIsMed ? `<button class="btn btn-accent btn-xs" data-room-award="${p.id}" type="button">Pontuar</button>` : ''}
-            ${canDraw && !pIsMed ? `<button class="btn btn-outline btn-xs" data-room-pass-med="${p.id}" title="Passar mediador" type="button">Vez</button>` : ''}
+            ${canDraw && !pIsMed ? `<button class="btn btn-outline btn-xs" data-room-pass-med="${p.id}" title="Passar mediador" type="button">Med</button>` : ''}
           </div>
         </div>
       `;
@@ -1201,10 +1512,15 @@
     } else {
       medNote.classList.add('hidden');
       guessForm.classList.remove('hidden');
-      $('input-room-guess').disabled = r.roundStatus !== 'playing';
-      $('input-room-guess').placeholder = r.roundStatus === 'playing'
-        ? 'Arrisque seu palpite...'
-        : 'Aguardando próxima carta...';
+      const allowGuessNow = r.roundStatus === 'playing' && (!r.turnPlayerId || r.turnPlayerId === myId || r.turnPlayerId === r.mediatorId);
+      $('input-room-guess').disabled = !allowGuessNow;
+      const submitBtn = guessForm.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = !allowGuessNow;
+      $('input-room-guess').placeholder = r.roundStatus !== 'playing'
+        ? 'Aguardando próxima carta...'
+        : (allowGuessNow
+            ? 'Sua vez! Arrisque sua resposta...'
+            : `Vez de ${turnPlayer ? turnPlayer.name : 'outro jogador'} responder...`);
     }
 
     // History
@@ -1273,7 +1589,11 @@
     const latestIdx = revealed.length > 0 ? revealed[revealed.length - 1] : -1;
     const guesserPts = Math.max(1, totalClues - revealed.length);
     const mediatorPts = revealed.length;
-    const canRevealClue = r.roundStatus === 'playing' && (isMediator || r.settings?.allowPlayersReveal);
+    const canRevealClue = r.roundStatus === 'playing' && (
+      isMediator ||
+      isHost ||
+      (r.settings?.allowPlayersReveal && (!r.turnPlayerId || r.turnPlayerId === myId || r.turnPlayerId === r.mediatorId))
+    );
 
     let victoryHtml = '';
     if (r.roundStatus === 'revealed') {
@@ -1813,15 +2133,33 @@ REGRAS DO ESTILO REAL DA CARTA PERFIL:
 
     $('form-create-room').addEventListener('submit', ev => {
       ev.preventDefault();
+      const rt = Math.max(0, Math.min(300, Number($('opt-response-time')?.value ?? 30) || 0));
+      saveLocal(STORAGE_RESPONSE_TIME, rt);
       createRoom(
         $('create-player-name').value.trim(),
         $('create-deck-select').value,
         {
           allowPlayersReveal: $('opt-players-reveal').checked,
           rotateMediator: $('opt-rotate-mediator').checked,
-          autoApproveExact: true
+          autoApproveExact: true,
+          responseTimeSec: rt
         }
       );
+    });
+
+    $('qp-response-time')?.addEventListener('change', ev => {
+      const val = Math.max(0, Math.min(300, Number(ev.target.value) || 0));
+      ev.target.value = String(val);
+      state.qp.responseTimeSec = val;
+      saveLocal(STORAGE_RESPONSE_TIME, val);
+      toast(val > 0 ? `Tempo de resposta: ${val}s` : 'Tempo de resposta: sem limite', 'info');
+    });
+
+    $('room-response-time')?.addEventListener('change', ev => {
+      const val = Math.max(0, Math.min(300, Number(ev.target.value) || 0));
+      ev.target.value = String(val);
+      sendRoomAction('update_settings', { responseTimeSec: val });
+      toast(val > 0 ? `Tempo da sala: ${val}s` : 'Tempo da sala: sem limite', 'info');
     });
 
     $('form-join-room').addEventListener('submit', ev => {
@@ -1931,19 +2269,36 @@ REGRAS DO ESTILO REAL DA CARTA PERFIL:
     $('btn-open-import-modal').addEventListener('click', () => openGeneratorModal('import'));
 
     document.querySelectorAll('.modal-close').forEach(btn => {
-      btn.addEventListener('click', () => $(btn.dataset.close)?.classList.add('hidden'));
+      btn.addEventListener('click', () => {
+        if (btn.dataset.close === 'modal-clue-popup') closeCluePopup();
+        else $(btn.dataset.close)?.classList.add('hidden');
+      });
+    });
+    $('clue-popup-answer-form')?.addEventListener('submit', ev => {
+      ev.preventDefault();
+      const inp = $('clue-popup-answer-input');
+      const val = inp ? inp.value.trim() : '';
+      if (!val) return;
+      if (typeof cluePopupAnswerHandler === 'function') cluePopupAnswerHandler(val);
+    });
+    $('clue-popup-pass-btn')?.addEventListener('click', () => {
+      if (typeof cluePopupPassHandler === 'function') cluePopupPassHandler();
+      else closeCluePopup();
     });
     $('clue-popup-random-btn')?.addEventListener('click', () => {
       if (typeof cluePopupRandomHandler === 'function') cluePopupRandomHandler();
     });
     document.addEventListener('keydown', ev => {
       if (ev.key === 'Escape') {
-        $('modal-clue-popup')?.classList.add('hidden');
+        closeCluePopup();
       }
     });
     document.querySelectorAll('.modal-backdrop').forEach(bg => {
       bg.addEventListener('click', ev => {
-        if (ev.target === bg) bg.classList.add('hidden');
+        if (ev.target === bg) {
+          if (bg.id === 'modal-clue-popup') closeCluePopup();
+          else bg.classList.add('hidden');
+        }
       });
     });
 

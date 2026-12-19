@@ -88,6 +88,18 @@ function shuffleArray(arr) {
   return copy;
 }
 
+function getNonMediatorPlayers(room) {
+  const nonMed = room.players.filter(p => p.id !== room.mediatorId);
+  return nonMed.length > 0 ? nonMed : room.players;
+}
+
+function getNextTurnPlayerId(room, currentId) {
+  const pool = getNonMediatorPlayers(room);
+  if (pool.length === 0) return null;
+  const idx = pool.findIndex(p => p.id === currentId);
+  return pool[(idx + 1) % pool.length].id;
+}
+
 function sanitizeRoomForPlayer(room, playerId) {
   const isMediator = room.mediatorId === playerId;
   const isRevealed = room.roundStatus === 'revealed';
@@ -128,6 +140,8 @@ function sanitizeRoomForPlayer(room, playerId) {
     remainingCards: room.deckOrder.length,
     hostId: room.hostId,
     mediatorId: room.mediatorId,
+    turnPlayerId: room.turnPlayerId || null,
+    awaitingAnswerClue: typeof room.awaitingAnswerClue === 'number' ? room.awaitingAnswerClue : null,
     settings: room.settings,
     players: room.players,
     currentCard: cardPayload,
@@ -322,10 +336,13 @@ const server = http.createServer(async (req, res) => {
         deckOrder: shuffleArray(deck.cards.map(c => c.id)),
         hostId: playerId,
         mediatorId: playerId,
+        turnPlayerId: null,
+        awaitingAnswerClue: null,
         settings: {
           allowPlayersReveal: body.settings?.allowPlayersReveal !== false,
           autoApproveExact: body.settings?.autoApproveExact !== false,
-          rotateMediator: body.settings?.rotateMediator !== false
+          rotateMediator: body.settings?.rotateMediator !== false,
+          responseTimeSec: Math.max(0, Math.min(300, Number(body.settings?.responseTimeSec ?? 30) || 0))
         },
         players: [{
           id: playerId,
@@ -381,6 +398,9 @@ const server = http.createServer(async (req, res) => {
           connected: true
         };
         room.players.push(player);
+        if (room.roundStatus === 'playing' && (!room.turnPlayerId || room.turnPlayerId === room.mediatorId)) {
+          room.turnPlayerId = player.id;
+        }
       }
 
       broadcastRoom(room);
@@ -476,12 +496,22 @@ const server = http.createServer(async (req, res) => {
         room.roundWinner = null;
         room.guesses = [];
         room.roundNumber += 1;
+        room.turnPlayerId = getNextTurnPlayerId(room, room.mediatorId);
+        room.awaitingAnswerClue = null;
       } else if (type === 'reveal_clue') {
         if (room.roundStatus !== 'playing' || !room.currentCard) {
           return sendJson(res, 400, { error: 'Nenhuma carta em jogo.' });
         }
+        const turnPlayer = room.players.find(p => p.id === room.turnPlayerId);
+        const isMyTurn = room.turnPlayerId === playerId;
+        if (!room.turnPlayerId) {
+          room.turnPlayerId = getNextTurnPlayerId(room, room.mediatorId);
+        }
         if (!isMediator && !room.settings.allowPlayersReveal) {
           return sendJson(res, 403, { error: 'Apenas o mediador pode abrir dicas nesta sala.' });
+        }
+        if (room.players.length > 1 && room.turnPlayerId && !isMyTurn && !isMediator && !isHost) {
+          return sendJson(res, 403, { error: `É a vez de ${turnPlayer ? turnPlayer.name : 'outro jogador'} escolher a dica!` });
         }
         const total = room.currentCard.clues.length;
         let idx = payload.index;
@@ -496,6 +526,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (typeof idx === 'number' && idx >= 0 && idx < total && !room.revealedClues.includes(idx)) {
           room.revealedClues.push(idx);
+          room.awaitingAnswerClue = idx;
         }
       } else if (type === 'guess') {
         if (room.roundStatus !== 'playing' || !room.currentCard) {
@@ -504,8 +535,12 @@ const server = http.createServer(async (req, res) => {
         if (isMediator) {
           return sendJson(res, 403, { error: 'O mediador já sabe a resposta!' });
         }
+        if (room.turnPlayerId && room.turnPlayerId !== room.mediatorId && actor.id !== room.turnPlayerId) {
+          const turnPlayer = room.players.find(p => p.id === room.turnPlayerId);
+          return sendJson(res, 403, { error: `Só ${turnPlayer ? turnPlayer.name : 'o jogador da vez'} pode responder agora!` });
+        }
         const text = String(payload.text || '').trim().slice(0, 120);
-        if (!text) return sendJson(res, 400, { error: 'Digite um palpite.' });
+        if (!text) return sendJson(res, 400, { error: 'Digite uma resposta.' });
 
         const isCorrect = room.settings.autoApproveExact && matchesAnswer(text, room.currentCard);
         room.guesses.push({
@@ -519,7 +554,22 @@ const server = http.createServer(async (req, res) => {
         });
 
         if (isCorrect) {
+          room.awaitingAnswerClue = null;
           finishRoundWithWinner(room, actor);
+        } else {
+          room.awaitingAnswerClue = null;
+          room.turnPlayerId = getNextTurnPlayerId(room, actor.id);
+        }
+      } else if (type === 'pass_turn') {
+        const isMyTurn = room.turnPlayerId === playerId;
+        if (!isMyTurn && !isMediator && !isHost) {
+          return sendJson(res, 403, { error: 'Apenas o jogador da vez ou mediador pode passar o turno.' });
+        }
+        room.awaitingAnswerClue = null;
+        if (payload.targetPlayerId && room.players.some(p => p.id === payload.targetPlayerId)) {
+          room.turnPlayerId = payload.targetPlayerId;
+        } else {
+          room.turnPlayerId = getNextTurnPlayerId(room, room.turnPlayerId || room.mediatorId);
         }
       } else if (type === 'approve_guess') {
         if (!isMediator && !isHost) return sendJson(res, 403, { error: 'Apenas o mediador pode validar palpites.' });
