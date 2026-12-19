@@ -1,0 +1,12 @@
+{
+  "name": "perfil-online",
+  "version": "1.0.0",
+  "description": "PERFIL Online — Plataforma em tempo real com 420 cartas e tabuleiro 2D/3D",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
