@@ -1589,10 +1589,11 @@
     const latestIdx = revealed.length > 0 ? revealed[revealed.length - 1] : -1;
     const guesserPts = Math.max(1, totalClues - revealed.length);
     const mediatorPts = revealed.length;
+    const hasOtherGuessers = (r.players || []).some(p => p.id !== r.mediatorId);
     const canRevealClue = r.roundStatus === 'playing' && (
-      isMediator ||
-      isHost ||
-      (r.settings?.allowPlayersReveal && (!r.turnPlayerId || r.turnPlayerId === myId || r.turnPlayerId === r.mediatorId))
+      hasOtherGuessers
+        ? (r.turnPlayerId === myId && !isMediator && r.settings?.allowPlayersReveal !== false)
+        : (isMediator || isHost)
     );
 
     let victoryHtml = '';
@@ -1663,20 +1664,20 @@
 
       if (isMediator && text) {
         return `
-          <li class="z-row mediator-preview" data-room-clue="${i}" role="button" tabindex="0">
+          <li class="z-row mediator-preview ${canRevealClue ? '' : 'is-turn-locked'}" ${canRevealClue ? `data-room-clue="${i}" role="button" tabindex="0"` : ''}>
             <span class="z-num">${num}</span>
             <span class="z-body">${escapeHtml(text)}</span>
             ${isAct ? '<em class="action-chip">AÇÃO</em>' : ''}
-            <span class="z-open-btn">ABRIR</span>
+            ${canRevealClue ? '<span class="z-open-btn">ABRIR</span>' : ''}
           </li>
         `;
       }
 
       return `
-        <li class="z-row concealed ${canRevealClue ? 'clickable' : ''}" ${canRevealClue ? `data-room-clue="${i}" role="button" tabindex="0"` : ''}>
+        <li class="z-row concealed ${canRevealClue ? 'clickable' : 'is-turn-locked'}" ${canRevealClue ? `data-room-clue="${i}" role="button" tabindex="0"` : ''}>
           <span class="z-num">${num}</span>
           <span class="z-cover-pill">
-            <span>${canRevealClue ? 'Toque para abrir' : `Linha ${i + 1} fechada`}</span>
+            <span>${canRevealClue ? 'Toque para abrir' : `Aguardando ${turnPlayer ? escapeHtml(turnPlayer.name) : 'jogador da vez'}`}</span>
             <span class="mono">${String(i + 1).padStart(2, '0')}</span>
           </span>
         </li>

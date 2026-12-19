@@ -468,7 +468,7 @@ const server = http.createServer(async (req, res) => {
 
       if (type === 'draw_card') {
         if (!isMediator && !isHost) return sendJson(res, 403, { error: 'Apenas o mediador pode puxar carta.' });
-        if (room.roundStatus === 'revealed' && room.settings.rotateMediator && room.players.length > 1 && payload.rotate !== false) {
+        if (room.currentCard && room.settings.rotateMediator && room.players.length > 1 && payload.rotate !== false) {
           const curIdx = room.players.findIndex(p => p.id === room.mediatorId);
           const nextIdx = (curIdx + 1) % room.players.length;
           room.mediatorId = room.players[nextIdx].id;
@@ -502,16 +502,17 @@ const server = http.createServer(async (req, res) => {
         if (room.roundStatus !== 'playing' || !room.currentCard) {
           return sendJson(res, 400, { error: 'Nenhuma carta em jogo.' });
         }
-        const turnPlayer = room.players.find(p => p.id === room.turnPlayerId);
-        const isMyTurn = room.turnPlayerId === playerId;
         if (!room.turnPlayerId) {
           room.turnPlayerId = getNextTurnPlayerId(room, room.mediatorId);
         }
+        const turnPlayer = room.players.find(p => p.id === room.turnPlayerId);
+        const isMyTurn = room.turnPlayerId === playerId;
+        const hasOtherGuessers = room.players.some(p => p.id !== room.mediatorId);
+        if (hasOtherGuessers && !isMyTurn) {
+          return sendJson(res, 403, { error: `Só ${turnPlayer ? turnPlayer.name : 'o jogador da vez'} pode escolher a dica agora!` });
+        }
         if (!isMediator && !room.settings.allowPlayersReveal) {
           return sendJson(res, 403, { error: 'Apenas o mediador pode abrir dicas nesta sala.' });
-        }
-        if (room.players.length > 1 && room.turnPlayerId && !isMyTurn && !isMediator && !isHost) {
-          return sendJson(res, 403, { error: `É a vez de ${turnPlayer ? turnPlayer.name : 'outro jogador'} escolher a dica!` });
         }
         const total = room.currentCard.clues.length;
         let idx = payload.index;
