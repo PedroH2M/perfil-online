@@ -6,6 +6,9 @@
   const STORAGE_PLAYER_NAME = 'perfil_online_player_name_v1';
   const STORAGE_GEMINI_KEY = 'perfil_online_gemini_key_v1';
   const STORAGE_SOUND_KEY = 'perfil_online_sound_v1';
+  const RAILWAY_BACKEND_URL = 'https://perfil-backend-production.up.railway.app';
+  const IS_LOCAL_HOST = /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname) || window.location.hostname.endsWith('.up.railway.app');
+  const API_BASE = IS_LOCAL_HOST ? '' : RAILWAY_BACKEND_URL;
 
   const CATEGORIES = ['Pessoa', 'Lugar', 'Coisa', 'Ano', 'Digital'];
   const PAWN_COLORS = ['#ff4b33', '#2563eb', '#16a34a', '#eab308', '#8b5cf6', '#ec4899', '#0d9488', '#f97316'];
@@ -211,7 +214,8 @@
   }
 
   async function apiFetch(url, options = {}) {
-    const res = await fetch(url, {
+    const fullUrl = url.startsWith('http') ? url : `${API_BASE}${url}`;
+    const res = await fetch(fullUrl, {
       headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
       ...options
     });
@@ -972,7 +976,7 @@
 
   function connectRoomEvents(code, playerId) {
     closeRoomEventSource();
-    const es = new EventSource(`/api/rooms/${encodeURIComponent(code)}/events?playerId=${encodeURIComponent(playerId)}`);
+    const es = new EventSource(`${API_BASE}/api/rooms/${encodeURIComponent(code)}/events?playerId=${encodeURIComponent(playerId)}`);
     state.room.eventSource = es;
 
     es.addEventListener('state', ev => {

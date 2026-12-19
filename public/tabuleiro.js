@@ -1,6 +1,9 @@
 'use strict';
 
 const STORAGE_QP_PLAYERS = 'perfil_online_qp_players_v3';
+const RAILWAY_BACKEND_URL = 'https://perfil-backend-production.up.railway.app';
+const IS_LOCAL_HOST = /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname) || window.location.hostname.endsWith('.up.railway.app');
+const API_BASE = IS_LOCAL_HOST ? '' : RAILWAY_BACKEND_URL;
 const PAWN_COLORS = ['#ff4b33', '#2563eb', '#16a34a', '#eab308', '#8b5cf6', '#ec4899', '#0d9488', '#f97316'];
 const TRACK_COLORS = ['#7c3aed', '#ff4b33', '#f59e0b', '#10b981', '#0ea5e9'];
 
@@ -128,7 +131,7 @@ async function movePawnTo(playerId, targetPos) {
 
   if (IS_ROOM_MODE) {
     try {
-      await fetch(`/api/rooms/${encodeURIComponent(ROOM_CODE)}/action`, {
+      await fetch(`${API_BASE}/api/rooms/${encodeURIComponent(ROOM_CODE)}/action`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -822,7 +825,7 @@ function initRoomSync() {
   badge.classList.add('is-live');
   $('btn-back-game').href = `/?sala=${encodeURIComponent(ROOM_CODE)}`;
 
-  const es = new EventSource(`/api/rooms/${encodeURIComponent(ROOM_CODE)}/events?playerId=${encodeURIComponent(PLAYER_ID || 'board')}`);
+  const es = new EventSource(`${API_BASE}/api/rooms/${encodeURIComponent(ROOM_CODE)}/events?playerId=${encodeURIComponent(PLAYER_ID || 'board')}`);
   state.eventSource = es;
 
   es.addEventListener('state', ev => {
