@@ -185,6 +185,46 @@
     return CATEGORY_SAY[cat] || `Diga: Eu sou <strong>${escapeHtml((cat || 'PERFIL').toUpperCase())}</strong>`;
   }
 
+  let cluePopupRandomHandler = null;
+
+  function showCluePopup({ index, text, category, openedCount, totalClues = 20, onRandom = null }) {
+    const modal = $('modal-clue-popup');
+    const cardEl = $('clue-popup-card');
+    const badgeEl = $('clue-popup-number');
+    const catEl = $('clue-popup-category');
+    const textEl = $('clue-popup-text');
+    const statsEl = $('clue-popup-stats');
+    const randomBtn = $('clue-popup-random-btn');
+    if (!modal || !cardEl) return;
+
+    const isAct = isActionClue(text);
+    const numStr = String(index + 1).padStart(2, '0');
+    const guesserPts = Math.max(1, totalClues - openedCount);
+    const mediatorPts = openedCount;
+
+    cardEl.classList.toggle('is-action', isAct);
+    // Retrigger animation on consecutive opens
+    cardEl.style.animation = 'none';
+    void cardEl.offsetWidth;
+    cardEl.style.animation = '';
+
+    badgeEl.textContent = isAct ? `AÇÃO #${numStr}` : `DICA #${numStr}`;
+    catEl.textContent = category ? category.toUpperCase() : 'PERFIL';
+    textEl.textContent = text || '';
+    statsEl.innerHTML = `
+      <span>Acertador <strong>+${guesserPts} casas</strong></span>
+      <span>${openedCount}/${totalClues}</span>
+      <span>Mediador <strong>+${mediatorPts}</strong></span>
+    `;
+
+    cluePopupRandomHandler = onRandom;
+    if (randomBtn) {
+      randomBtn.classList.toggle('hidden', !onRandom || openedCount >= totalClues);
+    }
+
+    modal.classList.remove('hidden');
+  }
+
   function toast(msg, type = 'info') {
     const container = $('toast-container');
     const el = document.createElement('div');
@@ -602,18 +642,28 @@
   function revealQuickPlayClue(index) {
     const card = state.qp.currentCard;
     if (!card || index < 0 || index >= card.clues.length) return;
-    if (!state.qp.revealedClues.includes(index)) {
+    const isNew = !state.qp.revealedClues.includes(index);
+    if (isNew) {
       state.qp.revealedClues.push(index);
       state.qp.animateRise = false;
-      const clueText = card.clues[index];
+    }
+    const clueText = card.clues[index];
+    if (isNew) {
       if (isActionClue(clueText)) {
         sfx.action();
-        toast(`CARTA DE AÇÃO: ${clueText}!`, 'action');
       } else {
         sfx.pop();
       }
       renderQuickPlay();
     }
+    showCluePopup({
+      index,
+      text: clueText,
+      category: card.category,
+      openedCount: state.qp.revealedClues.length,
+      totalClues: card.clues.length,
+      onRandom: () => revealRandomQuickPlayClue()
+    });
   }
 
   function revealRandomQuickPlayClue() {
@@ -693,7 +743,7 @@
 
       if (isOpen) {
         return `
-          <li class="z-row opened ${isAct ? 'is-action' : (isLatest ? 'latest' : '')}">
+          <li class="z-row opened clickable ${isAct ? 'is-action' : (isLatest ? 'latest' : '')}" data-qp-clue="${i}" role="button" tabindex="0" title="Toque para ver em popup">
             <span class="z-num">${num}</span>
             <span class="z-body">${escapeHtml(text)}</span>
             ${isAct ? '<em class="action-chip">AÇÃO</em>' : (isLatest ? '<span class="z-new-tag">NOVA</span>' : '')}
@@ -987,16 +1037,24 @@
         const nextRevealed = nextData.revealedClues || [];
         state.room.data = nextData;
 
-        // Play audio feedback for newly revealed clue/action in real time!
+        // Play audio feedback + show clue popup for newly revealed clue/action in real time!
         if (nextData.currentCard && nextRevealed.length > prevCount) {
           const newestIdx = nextRevealed[nextRevealed.length - 1];
           const txt = nextData.currentCard.revealedTexts?.[newestIdx] || nextData.currentCard.clues?.[newestIdx] || '';
+          const canRev = nextData.roundStatus === 'playing' && (nextData.mediatorId === state.room.playerId || nextData.settings?.allowPlayersReveal);
           if (isActionClue(txt)) {
             sfx.action();
-            toast(`CARTA DE AÇÃO: ${txt}!`, 'action');
           } else {
             sfx.pop();
           }
+          showCluePopup({
+            index: newestIdx,
+            text: txt,
+            category: nextData.currentCard.category,
+            openedCount: nextRevealed.length,
+            totalClues: nextData.currentCard.totalClues || 20,
+            onRandom: canRev ? () => sendRoomAction('reveal_clue', { random: true }) : null
+          });
         }
         state.room.lastRevealedCount = nextRevealed.length;
 
@@ -1265,7 +1323,7 @@
 
       if (isOpen) {
         return `
-          <li class="z-row opened ${isAct ? 'is-action' : (isLatest ? 'latest' : '')}">
+          <li class="z-row opened clickable ${isAct ? 'is-action' : (isLatest ? 'latest' : '')}" data-room-clue-view="${i}" role="button" tabindex="0" title="Toque para ver em popup">
             <span class="z-num">${num}</span>
             <span class="z-body">${escapeHtml(text)}</span>
             ${isAct ? '<em class="action-chip">AÇÃO</em>' : (isLatest ? '<span class="z-new-tag">NOVA</span>' : '')}
@@ -1358,6 +1416,23 @@
 
     stage.querySelectorAll('[data-room-clue]').forEach(row => {
       const trigger = () => sendRoomAction('reveal_clue', { index: Number(row.dataset.roomClue) });
+      row.addEventListener('click', trigger);
+      row.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); trigger(); } });
+    });
+
+    stage.querySelectorAll('[data-room-clue-view]').forEach(row => {
+      const trigger = () => {
+        const idx = Number(row.dataset.roomClueView);
+        const txt = card.revealedTexts?.[idx] || card.clues?.[idx] || '';
+        showCluePopup({
+          index: idx,
+          text: txt,
+          category: card.category,
+          openedCount: revealed.length,
+          totalClues,
+          onRandom: canRevealClue ? () => sendRoomAction('reveal_clue', { random: true }) : null
+        });
+      };
       row.addEventListener('click', trigger);
       row.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); trigger(); } });
     });
@@ -1857,6 +1932,14 @@ REGRAS DO ESTILO REAL DA CARTA PERFIL:
 
     document.querySelectorAll('.modal-close').forEach(btn => {
       btn.addEventListener('click', () => $(btn.dataset.close)?.classList.add('hidden'));
+    });
+    $('clue-popup-random-btn')?.addEventListener('click', () => {
+      if (typeof cluePopupRandomHandler === 'function') cluePopupRandomHandler();
+    });
+    document.addEventListener('keydown', ev => {
+      if (ev.key === 'Escape') {
+        $('modal-clue-popup')?.classList.add('hidden');
+      }
     });
     document.querySelectorAll('.modal-backdrop').forEach(bg => {
       bg.addEventListener('click', ev => {

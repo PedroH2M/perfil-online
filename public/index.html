@@ -315,6 +315,27 @@
     </button>
   </nav>
 
+  <!-- ==================== MODAL: CLUE POPUP ==================== -->
+  <div id="modal-clue-popup" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="clue-popup-number">
+    <div class="clue-popup-card" id="clue-popup-card">
+      <div class="clue-popup-head">
+        <div class="clue-popup-meta">
+          <span class="clue-popup-badge mono" id="clue-popup-number">DICA #01</span>
+          <span class="clue-popup-category" id="clue-popup-category">PERFIL</span>
+        </div>
+        <button class="icon-btn modal-close" data-close="modal-clue-popup" type="button" aria-label="Fechar popup">✕</button>
+      </div>
+      <div class="clue-popup-body">
+        <p class="clue-popup-text" id="clue-popup-text">...</p>
+      </div>
+      <div class="clue-popup-stats mono" id="clue-popup-stats"></div>
+      <div class="clue-popup-actions">
+        <button class="btn btn-outline btn-sm hidden" id="clue-popup-random-btn" type="button">Sortear outra</button>
+        <button class="btn btn-accent btn-sm modal-close" data-close="modal-clue-popup" type="button">Entendi</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== MODAL: DECK INSPECTOR / EDITOR ==================== -->
   <div id="modal-deck-editor" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editor-modal-title">
     <div class="modal modal-xl">
